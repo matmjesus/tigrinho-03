@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Golden Strike - Real Probabilities</title>
+    <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@900&family=Righteous&display=swap" rel="stylesheet">
+    <style>
+        :root { --gold: #ffcc00; --neon-red: #ff3131; }
+        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; margin: 0; padding: 0; }
+        body { background: #000; color: white; font-family: 'Montserrat', sans-serif; height: 100dvh; display: flex; align-items: center; justify-content: center; overflow: hidden; touch-action: manipulation; }
+        
+        .machine-frame {
+            width: 98vw; height: 95vh; max-width: 800px;
+            display: grid; grid-template-rows: auto 1fr auto; gap: 8px;
+            background: #111; border: 2px solid var(--gold); border-radius: 15px; padding: 10px;
+        }
+
+        .reels-container { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; height: 100%; }
+        .reel-col { display: grid; grid-template-rows: 1fr 45px; gap: 5px; height: 100%; }
+        .reel-window { background: #050505; border: 1px solid #333; border-radius: 8px; position: relative; overflow: hidden; }
+        
+        .reel-strip { display: flex; flex-direction: column; will-change: transform; }
+        .symbol { 
+            height: 100px; 
+            display: flex; align-items: center; justify-content: center;
+            font-size: clamp(1.2rem, 5vh, 2.5rem); transition: all 0.3s;
+        }
+
+        .btn-stop { background: #222; border: 1px solid #444; border-radius: 5px; color: white; font-size: 10px; font-weight: 900; }
+        .btn-stop.active { background: var(--neon-red); box-shadow: 0 0 10px var(--neon-red); animation: blink 0.4s infinite alternate; }
+        @keyframes blink { from { opacity: 1; } to { opacity: 0.6; } }
+
+        .btn-spin { 
+            background: linear-gradient(180deg, #ffcc00 0%, #b38f00 100%);
+            color: #000; padding: 15px; border-radius: 30px; font-weight: 900; width: 100%;
+        }
+        .btn-spin:disabled { background: #444; color: #888; opacity: 0.5; }
+
+        #overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.9); display: none; flex-direction: column; justify-content: center; align-items: center; z-index: 1000; }
+        .winner-focus { filter: drop-shadow(0 0 15px var(--gold)); transform: scale(1.2); opacity: 1 !important; z-index: 10; }
+    </style>
+</head>
+<body>
+
+<div id="overlay">
+    <h1 id="res-title" class="text-4xl font-black mb-6 text-center"></h1>
+    <button onclick="closeResult()" class="btn-spin !w-64">TENTAR NOVAMENTE</button>
+</div>
+
+<div class="machine-frame">
+    <div class="flex justify-between items-center px-2">
+        <h2 class="font-righteous text-yellow-500 text-xs">REAL STRIKE</h2>
+        <div class="text-right">
+            <span class="text-[8px] text-gray-500 block">SALDO</span>
+            <span id="balance" class="text-green-400 font-bold text-lg">1000</span>
+        </div>
+    </div>
+
+    <div class="reels-container" id="reelsContainer"></div>
+
+    <div class="p-2 flex gap-4 items-center">
+        <div class="text-center bg-black p-2 rounded border border-gray-800">
+            <span class="text-[8px] block text-gray-500">CHANCE</span>
+            <span class="text-xs font-bold text-red-500">0.01%</span>
+        </div>
+        <button id="spinBtn" onclick="startSpin()" class="btn-spin">GIRAR TUDO</button>
+    </div>
+</div>
+
+<script>
+    const EMOJIS = ['🍒', '💎', '7️⃣', '🔔', '⭐', '🍋'];
+    let balance = 1000;
+    let spinning = [false, false, false, false, false, false];
+    let results = [null, null, null, null, null, null];
+    let SYMBOL_HEIGHT = 100;
+
+    function init() {
+        const container = document.getElementById('reelsContainer');
+        container.innerHTML = '';
+        for (let i = 0; i < 6; i++) {
+            container.innerHTML += `
+                <div class="reel-col">
+                    <div class="reel-window"><div id="strip${i}" class="reel-strip"></div></div>
+                    <button id="stop${i}" onclick="stopReel(${i})" class="btn-stop" disabled>STOP</button>
+                </div>`;
+            const strip = document.getElementById(`strip${i}`);
+            strip.innerHTML = [...EMOJIS, ...EMOJIS, ...EMOJIS, ...EMOJIS].map(s => `<div class="symbol">${s}</div>`).join('');
+        }
+        setTimeout(() => SYMBOL_HEIGHT = document.querySelector('.symbol').offsetHeight, 100);
+    }
+    
+    window.onload = init;
+
+    async function startSpin() {
+        if (balance < 10) return alert("Saldo insuficiente!");
+        balance -= 10;
+        document.getElementById('balance').textContent = balance;
+        document.getElementById('spinBtn').disabled = true;
+        results = [null, null, null, null, null, null];
+
+        for (let i = 0; i < 6; i++) {
+            spinning[i] = true;
+            const btn = document.getElementById(`stop${i}`);
+            btn.disabled = false;
+            btn.classList.add('active');
+            animate(i);
+        }
+
+        // Parada automática lenta se o usuário não clicar
+        for (let i = 0; i < 6; i++) {
+            if (spinning[i]) {
+                await new Promise(r => setTimeout(r, 600));
+                stopReel(i);
+            }
+        }
+    }
+
+    function animate(i) {
+        const strip = document.getElementById(`strip${i}`);
+        let pos = 0;
+        function step() {
+            if (!spinning[i]) return;
+            pos -= 25;
+            if (pos <= -(EMOJIS.length * SYMBOL_HEIGHT)) pos = 0;
+            strip.style.transform = `translateY(${pos}px)`;
+            requestAnimationFrame(step);
+        }
+        requestAnimationFrame(step);
+    }
+
+    function stopReel(i) {
+        if (!spinning[i]) return;
+        spinning[i] = false;
+        
+        const btn = document.getElementById(`stop${i}`);
+        btn.disabled = true;
+        btn.classList.remove('active');
+
+        const strip = document.getElementById(`strip${i}`);
+        const windowH = strip.parentElement.clientHeight;
+        
+        // SORTEIO REAL EQUIPROVÁVEL
+        const targetIdx = Math.floor(Math.random() * EMOJIS.length);
+        results[i] = EMOJIS[targetIdx];
+
+        strip.style.transition = "transform 0.5s cubic-bezier(0.2, 0, 0.2, 1)";
+        strip.style.transform = `translateY(${(windowH/2 - SYMBOL_HEIGHT/2) - (targetIdx * SYMBOL_HEIGHT)}px)`;
+
+        setTimeout(() => {
+            strip.querySelectorAll('.symbol')[targetIdx].classList.add('winner-focus');
+            if (results.every(r => r !== null)) setTimeout(checkWin, 600);
+        }, 500);
+    }
+
+    function checkWin() {
+        const allEqual = results.every(val => val === results[0]);
+        const resTitle = document.getElementById('res-title');
+        
+        if (allEqual) {
+            balance += 10000;
+            resTitle.innerHTML = "INACREDITÁVEL! 🎰<br><span class='text-green-400'>+10.000</span>";
+        } else {
+            resTitle.innerHTML = "SEM SORTE...<br><span class='text-sm text-gray-400'>As chances eram de 1 em 7.776</span>";
+        }
+        
+        document.getElementById('balance').textContent = balance;
+        document.getElementById('overlay').style.display = 'flex';
+    }
+
+    function closeResult() {
+        document.getElementById('overlay').style.display = 'none';
+        document.getElementById('spinBtn').disabled = false;
+        init();
+    }
+</script>
+</body>
+</html>
